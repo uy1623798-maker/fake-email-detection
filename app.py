@@ -7,6 +7,7 @@ import streamlit as st
 import train_model
 train_model = importlib.reload(train_model)
 MODEL_FILE, train = train_model.MODEL_FILE, train_model.train
+PRETRAINED_MODEL_FILE = train_model.ROOT / "models" / "pretrained_detector.joblib"
 
 st.set_page_config(page_title="EmailShield | Fake Email Detector", page_icon="✉️", layout="wide")
 st.markdown("""
@@ -42,12 +43,12 @@ st.markdown("""
 
 @st.cache_resource
 def load_artifact():
-    if not MODEL_FILE.exists():
-        return train()
-    artifact = joblib.load(MODEL_FILE)
-    if artifact.get("dataset_version") != "kaggle-ceas08-v1":
-        return train()
-    return artifact
+    for path in (PRETRAINED_MODEL_FILE, MODEL_FILE):
+        if path.exists():
+            artifact = joblib.load(path)
+            if artifact.get("dataset_version") == "kaggle-ceas08-v1":
+                return artifact
+    return train()
 
 artifact = load_artifact()
 
