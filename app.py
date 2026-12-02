@@ -53,21 +53,20 @@ def load_artifact():
 artifact = load_artifact()
 
 st.title("✉️ EmailShield")
-st.caption("Check an email and compare the test accuracy of supervised machine learning models.")
+st.caption("Paste an email to see its own result and suspicious score.")
 
 with st.sidebar:
     st.header("Dataset & model")
     st.write(f"**Best test model:** {artifact['model_name']}")
     st.write(f"**Labelled emails:** {artifact['training_rows']}")
-    st.caption(f"Dataset: {artifact['source']}")
+    st.caption("Dataset: Kaggle CEAS_08 email sample")
     if st.button("Retrain models"):
         artifact = train()
         st.cache_resource.clear()
         st.success("Models retrained successfully.")
     st.caption("Dataset: balanced CEAS_08 sample from Kaggle. Results may vary on new emails.")
 
-left, right = st.columns([1.25, 1])
-with left:
+with st.container():
     st.subheader("Email checker")
     st.caption("Paste the email below, choose a model, and see its prediction.")
     with st.form("email_check_form"):
@@ -83,7 +82,7 @@ with left:
     # beneath the longer model-comparison section.
     if check:
         st.markdown("---")
-        st.subheader("Email check result")
+        st.subheader("Result for this email")
         if not email_text.strip():
             st.info("Paste the email subject and message above, then click **Check email**.")
         else:
@@ -103,27 +102,18 @@ with left:
 
             if features.nnz:
                 suspicious_probability = probability_model.predict_proba([email_text])[0][1] * 100
-                st.metric("This email: suspicious score", f"{suspicious_probability:.2f}%")
+                st.metric("Suspicious score for this email", f"{suspicious_probability:.2f}%")
                 st.progress(float(suspicious_probability / 100))
-                st.caption("This score is calculated from this email by Logistic Regression; it may differ from the selected model's verdict. It is not a verified probability or a guarantee.")
+                st.caption("This score changes with the email text. It comes from Logistic Regression and can differ from the selected model's verdict. It is an estimate, not a verified probability.")
 
-with right:
-    st.subheader("Model test accuracy")
-    st.caption("These scores describe each model on the same test dataset. They do not change with the email you enter.")
+with st.expander("Compare model test accuracies (fixed for every email)"):
+    st.caption("These scores were measured once on the held-out test dataset. They are not the accuracy or confidence of the email you paste.")
     accuracy_frame = __import__("pandas").DataFrame(
         {"Algorithm": list(artifact["accuracies"].keys()), "Accuracy (%)": list(artifact["accuracies"].values())}
     ).sort_values("Accuracy (%)", ascending=False).set_index("Algorithm")
     st.bar_chart(accuracy_frame, horizontal=True, color="#3978c5", height=480)
     st.dataframe(accuracy_frame.style.format("{:.2f}%"), use_container_width=True)
-    st.caption("Accuracy is measured on the held-out 25% test split from the CSV dataset.")
-
-st.subheader("Supervised model accuracy")
-st.caption(f"{len(artifact['accuracies'])} algorithms evaluated on the same held-out 25% test split. These test scores stay the same for different emails.")
-accuracy_items = list(artifact["accuracies"].items())
-for row_start in range(0, len(accuracy_items), 4):
-    metric_cols = st.columns(4)
-    for col, (name, score) in zip(metric_cols, accuracy_items[row_start:row_start + 4]):
-        col.metric(name, f"{score:.2f}%", "test accuracy")
+    st.caption(f"{len(artifact['accuracies'])} supervised algorithms evaluated on the same held-out 25% test split.")
 
 with st.expander("How this system works"):
     st.markdown("""
