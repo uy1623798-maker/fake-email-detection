@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import joblib
+import pandas as pd
 import streamlit as st
 
 import train_model
@@ -110,11 +111,24 @@ if submitted or spam_example or good_example:
             st.progress(suspicious_score / 100)
             st.caption("The verdict and score come from the same Linear SVM. The score is a scaled model signal, not a verified probability or safety guarantee.")
 
+            st.subheader("How all 14 models classified this email")
+            st.caption("Prediction is for the email above. Test accuracy is each model's score on the held-out 25% of labelled emails; it does not change for each email or measure confidence in this prediction.")
+            comparison = pd.DataFrame([
+                {
+                    "Algorithm": name,
+                    "Prediction for this email": "Suspicious" if int(candidate.predict([email_text])[0]) == 1 else "Legitimate",
+                    "Test accuracy": f"{artifact['accuracies'][name]:.2f}%",
+                    "Used for main result": "Yes" if name == artifact["model_name"] else "",
+                }
+                for name, candidate in artifact["models"].items()
+            ])
+            st.dataframe(comparison, hide_index=True, width="stretch")
+
 with st.expander("About the dataset and 14 model test results"):
     st.write(f"**Dataset:** balanced Kaggle CEAS_08 sample with {artifact['training_rows']:,} labelled emails.")
     st.write(f"**Highest test accuracy:** {artifact['model_name']} - {artifact['accuracies'][artifact['model_name']]:.2f}% on this dataset.")
     st.caption("These scores were measured once on the held-out test dataset. They are not the accuracy or confidence of the email you paste.")
-    accuracy_frame = __import__("pandas").DataFrame(
+    accuracy_frame = pd.DataFrame(
         {"Algorithm": list(artifact["accuracies"].keys()), "Accuracy (%)": list(artifact["accuracies"].values())}
     ).sort_values("Accuracy (%)", ascending=False).set_index("Algorithm")
     st.bar_chart(accuracy_frame, horizontal=True, color="#3978c5", height=480)
