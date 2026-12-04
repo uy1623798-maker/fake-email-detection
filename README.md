@@ -2,6 +2,8 @@
 
 A Streamlit application that classifies email text as likely legitimate or suspicious using supervised machine learning.
 
+The one-click app uses Linear SVM for both its verdict and email-specific suspicious score. The score is a scaled decision signal, not a calibrated probability. Paste an email and click **Check email**, or try the sample buttons. The 14 trained models and their fixed held-out test accuracies remain available in the optional comparison section.
+
 ## Models
 
 - Logistic Regression

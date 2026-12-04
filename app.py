@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import importlib
+import math
 import joblib
 import streamlit as st
 
 import train_model
-train_model = importlib.reload(train_model)
 MODEL_FILE, train = train_model.MODEL_FILE, train_model.train
 PRETRAINED_MODEL_FILE = train_model.ROOT / "models" / "pretrained_detector.joblib"
 
@@ -53,66 +52,65 @@ def load_artifact():
 artifact = load_artifact()
 
 st.title("✉️ EmailShield")
-st.caption("Paste an email to see its own result and suspicious score.")
+st.write("**Check an email in two steps:** paste its subject and message, then click **Check email**.")
+st.caption("Want to try it first? Use either example below. No model setup is needed.")
 
-with st.sidebar:
-    st.header("Dataset & model")
-    st.write(f"**Best test model:** {artifact['model_name']}")
-    st.write(f"**Labelled emails:** {artifact['training_rows']}")
-    st.caption("Dataset: Kaggle CEAS_08 email sample")
-    if st.button("Retrain models"):
-        artifact = train()
-        st.cache_resource.clear()
-        st.success("Models retrained successfully.")
-    st.caption("Dataset: balanced CEAS_08 sample from Kaggle. Results may vary on new emails.")
+if "email_text" not in st.session_state:
+    st.session_state.email_text = ""
 
-with st.container():
-    st.subheader("Email checker")
-    st.caption("Paste the email below, choose a model, and see its prediction.")
-    with st.form("email_check_form"):
-        email_text = st.text_area(
-            "Email content", height=230,
-            placeholder="Paste the subject and message body here...",
-        )
-        model_choice = st.selectbox("Choose a model", list(artifact["accuracies"].keys()),
-                                    index=list(artifact["accuracies"].keys()).index(artifact["model_name"]))
-        check = st.form_submit_button("Check email", type="primary", use_container_width=True)
+example_columns = st.columns(3)
+with example_columns[0]:
+    spam_example = st.button("Try suspicious example", width="stretch")
+with example_columns[1]:
+    good_example = st.button("Try normal example", width="stretch")
+with example_columns[2]:
+    clear = st.button("Clear", width="stretch")
 
-    # Keep the verdict directly below the checker so users do not miss it
-    # beneath the longer model-comparison section.
-    if check:
-        st.markdown("---")
-        st.subheader("Result for this email")
-        if not email_text.strip():
-            st.info("Paste the email subject and message above, then click **Check email**.")
+if spam_example:
+    st.session_state.email_text = "Congratulations! You won a cash prize. Send your bank details now to claim it."
+elif good_example:
+    st.session_state.email_text = "Hi team, our project meeting is scheduled for Tuesday. Please review the agenda."
+elif clear:
+    st.session_state.email_text = ""
+
+with st.form("email_check_form"):
+    email_text = st.text_area(
+        "Email subject and message", key="email_text", height=200,
+        placeholder="Paste the complete email subject and message here...",
+    )
+    submitted = st.form_submit_button("Check email", type="primary", width="stretch")
+
+if submitted or spam_example or good_example:
+    st.subheader("Result for this email")
+    if not email_text.strip():
+        st.info("Paste an email first, then click **Check email**.")
+    else:
+        model = artifact["models"][artifact["model_name"]]
+        features = model.named_steps["tfidf"].transform([email_text])
+        if features.nnz == 0:
+            st.warning("The model does not recognize words in this message. Paste the complete subject and message to try again.")
         else:
-            probability_model = artifact["models"]["Logistic Regression"]
-            features = probability_model.named_steps["tfidf"].transform([email_text])
-            prediction = int(artifact["models"][model_choice].predict([email_text])[0])
-            if features.nnz == 0:
-                st.warning("This email contains no words recognized by the model. Please paste the complete subject and message; the result may be unreliable.")
-            elif prediction:
-                st.error("🚨 **This email appears suspicious or fake.**")
-                st.write(f"Selected model: **{model_choice}**")
-                st.warning("Do not open links or attachments. Verify the sender using an official website or a known phone number.")
+            margin = float(model.decision_function([email_text])[0])
+            suspicious_score = 100 / (1 + math.exp(-max(-50, min(50, margin))))
+            if margin >= 0:
+                st.error("🚨 **Likely suspicious email**")
+                st.write("**What to do:** Do not open links or attachments. Verify the sender through an official website or known phone number.")
             else:
-                st.success("✅ **This email appears likely to be legitimate.**")
-                st.write(f"Selected model: **{model_choice}**")
-                st.warning("This is a model prediction, not a guarantee of safety. Check the sender's address and links before taking action.")
+                st.success("✅ **Likely legitimate email**")
+                st.write("**What to do:** Check the sender and links before taking action. This result is not a safety guarantee.")
+            st.metric("Suspicious score for this email", f"{suspicious_score:.2f}%")
+            st.progress(suspicious_score / 100)
+            st.caption("The verdict and score come from the same Linear SVM. The score is a scaled model signal, not a verified probability or safety guarantee.")
 
-            if features.nnz:
-                suspicious_probability = probability_model.predict_proba([email_text])[0][1] * 100
-                st.metric("Suspicious score for this email", f"{suspicious_probability:.2f}%")
-                st.progress(float(suspicious_probability / 100))
-                st.caption("This score changes with the email text. It comes from Logistic Regression and can differ from the selected model's verdict. It is an estimate, not a verified probability.")
-
-with st.expander("Compare model test accuracies (fixed for every email)"):
+with st.expander("About the dataset and 14 model test results"):
+    st.write(f"**Dataset:** balanced Kaggle CEAS_08 sample with {artifact['training_rows']:,} labelled emails.")
+    st.write(f"**Highest test accuracy:** {artifact['model_name']} - {artifact['accuracies'][artifact['model_name']]:.2f}% on this dataset.")
     st.caption("These scores were measured once on the held-out test dataset. They are not the accuracy or confidence of the email you paste.")
     accuracy_frame = __import__("pandas").DataFrame(
         {"Algorithm": list(artifact["accuracies"].keys()), "Accuracy (%)": list(artifact["accuracies"].values())}
     ).sort_values("Accuracy (%)", ascending=False).set_index("Algorithm")
     st.bar_chart(accuracy_frame, horizontal=True, color="#3978c5", height=480)
-    st.dataframe(accuracy_frame.style.format("{:.2f}%"), use_container_width=True)
+    st.dataframe(accuracy_frame.style.format("{:.2f}%"), width="stretch")
     st.caption(f"{len(artifact['accuracies'])} supervised algorithms evaluated on the same held-out 25% test split.")
 
 with st.expander("How this system works"):
@@ -120,7 +118,7 @@ with st.expander("How this system works"):
 1. The labelled Kaggle CEAS_08 email dataset is split into training and test portions.
 2. Email text is converted into TF-IDF features.
 3. Fourteen commonly used supervised text classifiers are trained and compared on the same split.
-4. Select any model above to classify the pasted email.
+4. The app uses the highest-scoring Linear SVM for both the verdict and a scaled email-specific score.
 
 Accuracy on this dataset does not guarantee performance on new emails.
 """)
