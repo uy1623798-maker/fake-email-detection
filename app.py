@@ -28,13 +28,21 @@ st.markdown("""
   [data-testid="stTextArea"] textarea:focus { border-color: var(--blue); box-shadow: 0 0 0 2px #2563eb20; }
   [data-testid="stSelectbox"] [data-baseweb="select"] > div { border-radius: 12px; background: #f8fbff; border-color: #c9d7e8; color: #142a43; }
   [data-testid="stSelectbox"] [data-baseweb="select"] span, [data-testid="stSelectbox"] svg { color: #142a43; fill: #142a43; }
-  .stButton button[kind="primary"] { border-radius: 12px; min-height: 2.8rem; font-weight: 750; background: #2563eb; border-color: #2563eb; color: #fff; box-shadow: 0 5px 14px #2563eb28; }
-  .stButton button[kind="primary"] p { color: #fff !important; }
+  .stApp .stButton button[kind="secondary"] { border-radius: 12px; min-height: 2.8rem; font-weight: 700; background: #ffffff; border: 1px solid #aebfd4; color: #142a43; }
+  .stApp .stButton button[kind="secondary"] p { color: #142a43 !important; }
+  .stApp .stButton button[kind="secondary"]:hover { background: #eaf2ff; border-color: #2563eb; color: #142a43; }
+  .stApp [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"] { border-radius: 12px; min-height: 2.8rem; font-weight: 750; background: #1d4ed8; border: 1px solid #1d4ed8; color: #ffffff; box-shadow: 0 5px 14px #2563eb28; }
+  .stApp [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"] p { color: #ffffff !important; }
+  .stApp [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"]:hover { background: #1e40af; border-color: #1e40af; }
   [data-testid="stSidebar"] { background: #101d31; }
   [data-testid="stSidebar"] * { color: #e7eef9; }
   [data-testid="stSidebar"] [data-testid="stCaptionContainer"] { color: #a9b8ce; }
   [data-testid="stAlert"] { border-radius: 14px; }
-  [data-testid="stAlert"] p { color: #172c45 !important; }
+  [data-testid="stAlertContentSuccess"] { background: #dcfce7; color: #14532d; }
+  [data-testid="stAlertContentError"] { background: #fee2e2; color: #7f1d1d; }
+  [data-testid="stAlertContentWarning"] { background: #fef3c7; color: #78350f; }
+  [data-testid="stAlertContentInfo"] { background: #dbeafe; color: #1e3a8a; }
+  [data-testid="stAlert"] p, [data-testid="stAlert"] strong { color: #172c45 !important; }
   [data-testid="stExpander"] { border-color: var(--line); border-radius: 14px; background: #ffffffb8; }
   @media (max-width: 720px) { [data-testid="stMainBlockContainer"] { padding: 1.2rem 1rem 2rem; } [data-testid="stForm"] { padding: 14px; } }
 </style>
