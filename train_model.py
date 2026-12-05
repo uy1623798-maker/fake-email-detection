@@ -13,7 +13,7 @@ import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, precision_recall_curve
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.svm import LinearSVC
@@ -123,33 +123,26 @@ def train() -> dict:
         scores[name] = round(accuracy_score(y_val, validation_prediction) * 100, 2)
         validation_models[name] = pipeline
     best_name = max(scores, key=scores.get)
-    chosen_model = validation_models[best_name]
-    val_scores = chosen_model.decision_function(X_val)
-    precision, recall, thresholds = precision_recall_curve(y_val, val_scores)
-    # Prefer high phishing recall while maintaining at least 90% precision on validation data.
-    eligible = [i for i, threshold in enumerate(thresholds) if precision[i] >= 0.90 and recall[i] >= 0.90]
-    # Conservative mode: use the default decision boundary until a representative
-    # in-domain validation set supports a reliable threshold adjustment.
-    threshold = 0.0
-
     best_model = Pipeline([
         ("tfidf", TfidfVectorizer(stop_words="english", ngram_range=(1, 2), sublinear_tf=True, min_df=2, max_df=0.99)),
         ("classifier", build_candidates()[best_name]),
     ])
     best_model.fit(X_dev, y_dev)
-    test_scores = best_model.decision_function(X_test)
-    test_predictions = (test_scores >= threshold).astype(int)
-    test_report = classification_report(y_test, test_predictions, output_dict=True, zero_division=0)
     # Preserve comparison pipelines fitted on the development data so the app can display their results.
     trained = validation_models
+    test_votes = [model.predict(X_test) for model in trained.values()]
+    test_predictions = [int(sum(votes) * 2 >= len(test_votes)) for votes in zip(*test_votes)]
+    ensemble_report = classification_report(y_test, test_predictions, output_dict=True, zero_division=0)
+    best_model_report = classification_report(y_test, best_model.predict(X_test), output_dict=True, zero_division=0)
     MODEL_FILE.parent.mkdir(exist_ok=True)
     dataset_hash = hashlib.sha256(pd.util.hash_pandas_object(df, index=False).values.tobytes()).hexdigest()
     artifact = {"dataset_version": "kaggle-ceas08-v2", "model": best_model, "model_name": best_name, "accuracies": scores,
                 "models": trained,
                 "source": source, "training_rows": len(df),
-                "report": test_report, "confusion_matrix": confusion_matrix(y_test, test_predictions).tolist(),
-                "decision_threshold": threshold, "evaluation_rows": len(y_test),
-                "evaluation_protocol": "stratified train/validation/test; threshold chosen only on validation set",
+                "report": ensemble_report, "best_model_report": best_model_report,
+                "confusion_matrix": confusion_matrix(y_test, test_predictions).tolist(),
+                "evaluation_rows": len(y_test),
+                "evaluation_protocol": "stratified train/validation/test; final metrics evaluate majority vote with ties flagged suspicious",
                 "dataset_sha256": dataset_hash}
     joblib.dump(artifact, MODEL_FILE)
     return artifact

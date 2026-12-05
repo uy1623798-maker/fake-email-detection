@@ -10,7 +10,7 @@ The app uses a Linear SVM text classifier. Its score is a scaled decision signal
 - Linear SVM
 - Random Forest and Extra Trees
 
-Training compares four models on a development validation split, then evaluates the selected model once on a separate stratified 20% holdout. The latest local run achieved 99.20% holdout accuracy, with phishing precision and recall both 99.20% (4 false alarms and 4 missed suspicious emails among 999 test messages). This is a corpus-specific benchmark, not a production guarantee. The artifact stores the model, threshold, data hash and holdout report in `models/fake_email_detector.joblib`.
+Training compares four models on a development validation split, then evaluates their majority vote once on a separate stratified 20% holdout. In the latest run, the vote reached 98.60% accuracy, 97.64% suspicious-email precision and 99.60% recall on 999 test messages (12 legitimate emails flagged and 2 suspicious emails missed). In the app, a tied vote is sent for manual review. This is a corpus-specific benchmark, not a production guarantee. The artifact stores the model, data hash and holdout report in `models/fake_email_detector.joblib`.
 
 ## Run it
 

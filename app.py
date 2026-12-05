@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 import joblib
 import pandas as pd
 import streamlit as st
@@ -94,30 +93,41 @@ if submitted or spam_example or good_example:
     if not email_text.strip():
         st.info("Paste an email first, then click **Check email**.")
     else:
-        model = artifact["models"][artifact["model_name"]]
-        features = model.named_steps["tfidf"].transform([email_text])
+        main_model = artifact["model"]
+        features = main_model.named_steps["tfidf"].transform([email_text])
         if features.nnz == 0:
             st.warning("The model does not recognize words in this message. Paste the complete subject and message to try again.")
         else:
-            margin = float(model.decision_function([email_text])[0])
-            threshold = float(artifact.get("decision_threshold", 0.0))
-            suspicious_score = 100 / (1 + math.exp(-max(-50, min(50, margin - threshold))))
-            if margin >= threshold:
+            predictions = {
+                name: int(candidate.predict([email_text])[0])
+                for name, candidate in artifact["models"].items()
+            }
+            votes = sum(predictions.values())
+            vote_count = len(predictions)
+            is_suspicious = votes * 2 > vote_count
+            is_tied = votes * 2 == vote_count
+            suspicious_score = 100 * votes / vote_count
+            if is_suspicious:
                 st.error("🚨 **Likely suspicious email**")
                 st.write("**What to do:** Do not open links or attachments. Verify the sender through an official website or known phone number.")
+            elif is_tied:
+                st.warning("⚠️ **Models disagree — review this email manually**")
+                st.write("Do not rely on an automatic verdict. Verify the sender and any links through a trusted channel.")
             else:
                 st.success("✅ **Likely legitimate email**")
                 st.write("**What to do:** Check the sender and links before taking action. This result is not a safety guarantee.")
-            st.metric("Suspicious model signal", f"{suspicious_score:.2f}%")
+            st.metric("Models flagging this email", f"{votes}/{vote_count}")
             st.progress(suspicious_score / 100)
-            st.caption("This is a scaled decision score, not a calibrated probability. Verify the sender and links independently; the model can make mistakes.")
+            st.caption("This is a model vote count, not a probability. A tie is flagged for review. Verify the sender and links independently; the models can make mistakes.")
+            if 0 < votes < vote_count and not is_tied:
+                st.warning("The models disagree. Treat this email cautiously and verify it through a trusted channel.")
 
             st.subheader(f"How all {len(artifact['models'])} compared models classified this email")
             st.caption("Prediction is for the email above. Validation accuracy is each model's score on the same development validation split; it does not change for each email or measure confidence in this prediction.")
             comparison = pd.DataFrame([
                 {
                     "Algorithm": name,
-                    "Prediction for this email": "Suspicious" if int(candidate.predict([email_text])[0]) == 1 else "Legitimate",
+                    "Prediction for this email": "Suspicious" if predictions[name] == 1 else "Legitimate",
                     "Validation accuracy": f"{artifact['accuracies'][name]:.2f}%",
                     "Used for main result": "Yes" if name == artifact["model_name"] else "",
                 }
@@ -127,10 +137,10 @@ if submitted or spam_example or good_example:
 
 with st.expander(f"About the dataset and {len(artifact['models'])} model comparison"):
     st.write(f"**Dataset:** balanced Kaggle CEAS_08 sample with {artifact['training_rows']:,} labelled emails.")
-    st.write(f"**Top validation model:** {artifact['model_name']} - {artifact['accuracies'][artifact['model_name']]:.2f}% validation accuracy.")
+    st.write(f"**Top validation model:** {artifact['model_name']} - {artifact['accuracies'][artifact['model_name']]:.2f}% validation accuracy. The app verdict uses the majority vote of all {len(artifact['models'])} models.")
     report = artifact["report"]
     st.write(f"**Untouched holdout ({artifact['evaluation_rows']:,} emails):** {report['accuracy'] * 100:.2f}% accuracy; suspicious-email precision {report['1']['precision'] * 100:.2f}%, recall {report['1']['recall'] * 100:.2f}%, F1 {report['1']['f1-score'] * 100:.2f}%.")
-    st.caption("Holdout metrics are aggregate results on this Kaggle sample. They are not confidence for an individual email and may not predict performance on a different inbox.")
+    st.caption("Holdout metrics are aggregate results on this Kaggle sample. For metrics, tied votes are counted as suspicious; in the app, a tie is shown for manual review. These figures are not confidence for an individual email and may not predict performance on a different inbox.")
     accuracy_frame = pd.DataFrame(
         {"Algorithm": list(artifact["accuracies"].keys()), "Validation accuracy (%)": list(artifact["accuracies"].values())}
     ).sort_values("Validation accuracy (%)", ascending=False).set_index("Algorithm")
@@ -143,7 +153,7 @@ with st.expander("How this system works"):
 1. The labelled Kaggle CEAS_08 email dataset is split into training and test portions.
 2. Email text is converted into TF-IDF features.
 3. Four supervised text classifiers are compared on one validation split.
-4. A separate validation set selects the model and suspicious-email threshold; a held-out test set reports final precision, recall, F1 and accuracy.
+4. The app combines the four model predictions by majority vote; tied results are sent for manual review. The separate holdout evaluation counts ties as suspicious for a conservative estimate.
 
 Dataset performance does not guarantee performance on new emails. Use a representative, independently labelled test set before production deployment.
 """)
