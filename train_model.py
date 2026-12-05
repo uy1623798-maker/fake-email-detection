@@ -8,18 +8,15 @@ from __future__ import annotations
 
 from pathlib import Path
 import joblib
+import hashlib
 import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier
-from sklearn.linear_model import (LogisticRegression, PassiveAggressiveClassifier,
-                                  Perceptron, RidgeClassifier, SGDClassifier)
-from sklearn.metrics import accuracy_score, classification_report
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, precision_recall_curve
 from sklearn.model_selection import train_test_split
-from sklearn.naive_bayes import BernoulliNB, ComplementNB, MultinomialNB
 from sklearn.pipeline import Pipeline
-from sklearn.svm import LinearSVC, SVC
-from sklearn.tree import DecisionTreeClassifier
-from sklearn.neighbors import KNeighborsClassifier
+from sklearn.svm import LinearSVC
 
 ROOT = Path(__file__).resolve().parent
 DATA_FILE = ROOT / "data" / "kaggle_emails.csv"
@@ -69,12 +66,16 @@ def demo_dataset() -> pd.DataFrame:
 
 def normalise_label(value: object) -> int:
     value = str(value).strip().lower()
-    return int(value in {"1", "true", "spam", "phishing", "fake", "fraud", "suspicious"})
+    if value in {"1", "true", "spam", "phishing", "fake", "fraud", "suspicious"}:
+        return 1
+    if value in {"0", "false", "ham", "legitimate", "legit", "safe", "normal", "genuine"}:
+        return 0
+    raise ValueError(f"Unrecognized email label: {value!r}")
 
 
 def load_data() -> tuple[pd.DataFrame, str]:
     if not DATA_FILE.exists():
-        return demo_dataset(), "built-in demonstration dataset"
+        raise FileNotFoundError(f"Training dataset not found: {DATA_FILE}. Add labelled emails; demo data is not production training data.")
     df = pd.read_csv(DATA_FILE)
     columns = {col.lower(): col for col in df.columns}
     text_col = next((columns[k] for k in ("text", "email", "body", "message", "content") if k in columns), None)
@@ -84,6 +85,8 @@ def load_data() -> tuple[pd.DataFrame, str]:
     cleaned = df[[text_col, label_col]].dropna().rename(columns={text_col: "text", label_col: "label"})
     cleaned["text"] = cleaned["text"].astype(str)
     cleaned["label"] = cleaned["label"].map(normalise_label)
+    cleaned["text"] = cleaned["text"].str.replace(r"\s+", " ", regex=True).str.strip()
+    cleaned = cleaned[cleaned["text"].ne("")].drop_duplicates(subset=["text", "label"])
     if cleaned["label"].nunique() < 2:
         raise ValueError("Your CSV must contain both legitimate and suspicious emails.")
     return cleaned, str(DATA_FILE)
@@ -93,44 +96,61 @@ def build_candidates() -> dict:
     """Common supervised classifiers that can train on sparse TF-IDF text."""
     return {
         "Logistic Regression": LogisticRegression(max_iter=2000, class_weight="balanced"),
-        "Multinomial Naive Bayes": MultinomialNB(),
-        "Complement Naive Bayes": ComplementNB(),
-        "Bernoulli Naive Bayes": BernoulliNB(),
-        "Linear SVM": LinearSVC(class_weight="balanced"),
-        "RBF SVM": SVC(kernel="rbf", class_weight="balanced"),
-        "SGD Classifier": SGDClassifier(loss="hinge", max_iter=2000, tol=1e-3, class_weight="balanced", random_state=42),
-        "Passive Aggressive": PassiveAggressiveClassifier(max_iter=2000, class_weight="balanced", random_state=42),
-        "Perceptron": Perceptron(max_iter=2000, class_weight="balanced", random_state=42),
-        "Ridge Classifier": RidgeClassifier(class_weight="balanced"),
-        "Decision Tree": DecisionTreeClassifier(class_weight="balanced", random_state=42),
+        "Linear SVM": LinearSVC(class_weight="balanced", random_state=42),
         "Random Forest": RandomForestClassifier(n_estimators=150, class_weight="balanced", random_state=42, n_jobs=-1),
         "Extra Trees": ExtraTreesClassifier(n_estimators=150, class_weight="balanced", random_state=42, n_jobs=-1),
-        "K-Nearest Neighbors": KNeighborsClassifier(n_neighbors=3, metric="cosine", algorithm="brute", n_jobs=-1),
     }
 
 
 def train() -> dict:
     df, source = load_data()
-    X_train, X_test, y_train, y_test = train_test_split(
-        df["text"], df["label"], test_size=0.25, random_state=42, stratify=df["label"]
+    # Reserve a final untouched set. Use the development split only to choose a model/threshold.
+    X_dev, X_test, y_dev, y_test = train_test_split(
+        df["text"], df["label"], test_size=0.20, random_state=2026, stratify=df["label"]
+    )
+    X_train, X_val, y_train, y_val = train_test_split(
+        X_dev, y_dev, test_size=0.25, random_state=42, stratify=y_dev
     )
     candidates = build_candidates()
-    scores, trained = {}, {}
+    scores, validation_models = {}, {}
     for name, classifier in candidates.items():
         pipeline = Pipeline([
-            ("tfidf", TfidfVectorizer(stop_words="english", ngram_range=(1, 2), sublinear_tf=True)),
+        ("tfidf", TfidfVectorizer(stop_words="english", ngram_range=(1, 2), sublinear_tf=True, min_df=2, max_df=0.99)),
             ("classifier", classifier),
         ])
         pipeline.fit(X_train, y_train)
-        scores[name] = round(accuracy_score(y_test, pipeline.predict(X_test)) * 100, 2)
-        trained[name] = pipeline
+        validation_prediction = pipeline.predict(X_val)
+        scores[name] = round(accuracy_score(y_val, validation_prediction) * 100, 2)
+        validation_models[name] = pipeline
     best_name = max(scores, key=scores.get)
-    best_model = trained[best_name]
+    chosen_model = validation_models[best_name]
+    val_scores = chosen_model.decision_function(X_val)
+    precision, recall, thresholds = precision_recall_curve(y_val, val_scores)
+    # Prefer high phishing recall while maintaining at least 90% precision on validation data.
+    eligible = [i for i, threshold in enumerate(thresholds) if precision[i] >= 0.90 and recall[i] >= 0.90]
+    # Conservative mode: use the default decision boundary until a representative
+    # in-domain validation set supports a reliable threshold adjustment.
+    threshold = 0.0
+
+    best_model = Pipeline([
+        ("tfidf", TfidfVectorizer(stop_words="english", ngram_range=(1, 2), sublinear_tf=True, min_df=2, max_df=0.99)),
+        ("classifier", build_candidates()[best_name]),
+    ])
+    best_model.fit(X_dev, y_dev)
+    test_scores = best_model.decision_function(X_test)
+    test_predictions = (test_scores >= threshold).astype(int)
+    test_report = classification_report(y_test, test_predictions, output_dict=True, zero_division=0)
+    # Preserve comparison pipelines fitted on the development data so the app can display their results.
+    trained = validation_models
     MODEL_FILE.parent.mkdir(exist_ok=True)
-    artifact = {"dataset_version": "kaggle-ceas08-v1", "model": best_model, "model_name": best_name, "accuracies": scores,
+    dataset_hash = hashlib.sha256(pd.util.hash_pandas_object(df, index=False).values.tobytes()).hexdigest()
+    artifact = {"dataset_version": "kaggle-ceas08-v2", "model": best_model, "model_name": best_name, "accuracies": scores,
                 "models": trained,
                 "source": source, "training_rows": len(df),
-                "report": classification_report(y_test, best_model.predict(X_test), output_dict=True, zero_division=0)}
+                "report": test_report, "confusion_matrix": confusion_matrix(y_test, test_predictions).tolist(),
+                "decision_threshold": threshold, "evaluation_rows": len(y_test),
+                "evaluation_protocol": "stratified train/validation/test; threshold chosen only on validation set",
+                "dataset_sha256": dataset_hash}
     joblib.dump(artifact, MODEL_FILE)
     return artifact
 

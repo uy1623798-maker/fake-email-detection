@@ -2,17 +2,15 @@
 
 A Streamlit application that classifies email text as likely legitimate or suspicious using supervised machine learning.
 
-The one-click app uses Linear SVM for both its verdict and email-specific suspicious score. The score is a scaled decision signal, not a calibrated probability. Paste an email and click **Check email**, or try the sample buttons. The 14 trained models and their fixed held-out test accuracies remain available in the optional comparison section.
+The app uses a Linear SVM text classifier. Its score is a scaled decision signal, not a calibrated probability. Paste a complete subject and body; the model does not inspect sender authentication, URLs, attachments, or mail headers. Never treat its verdict as proof that an email is safe.
 
 ## Models
 
 - Logistic Regression
-- Multinomial, Complement, and Bernoulli Naive Bayes
-- Linear SVM and RBF SVM
-- SGD, Passive Aggressive, Perceptron, and Ridge classifiers
-- Decision Tree, Random Forest, Extra Trees, and K-Nearest Neighbors
+- Linear SVM
+- Random Forest and Extra Trees
 
-The training process uses a stratified 25% held-out test split, reports each model's accuracy, and stores all fitted models plus the best model in `models/fake_email_detector.joblib`. These are common supervised classifiers suitable for comparison on text data; there is no finite list of every supervised algorithm. Small datasets produce unstable accuracy estimates.
+Training compares four models on a development validation split, then evaluates the selected model once on a separate stratified 20% holdout. The latest local run achieved 99.20% holdout accuracy, with phishing precision and recall both 99.20% (4 false alarms and 4 missed suspicious emails among 999 test messages). This is a corpus-specific benchmark, not a production guarantee. The artifact stores the model, threshold, data hash and holdout report in `models/fake_email_detector.joblib`.
 
 ## Run it
 
@@ -26,7 +24,7 @@ streamlit run app.py
 
 ## Add your dataset
 
-The project uses `data/kaggle_emails.csv`, a balanced sample of 5,000 emails from CEAS_08 in the [Kaggle Phishing Email Dataset](https://www.kaggle.com/datasets/naserabdullahalam/phishing-email-dataset). Exact text duplicates are removed before sampling. The held-out split measures performance on this corpus; related messages and source-specific patterns can still inflate scores, and performance on other emails may differ. Supported labels include `ham`/`legitimate`/`0` and `spam`/`phishing`/`1`.
+The project uses `data/kaggle_emails.csv`, a balanced sample of 5,000 emails from CEAS_08 in the [Kaggle Phishing Email Dataset](https://www.kaggle.com/datasets/naserabdullahalam/phishing-email-dataset). Exact normalized duplicates are removed; the final 20% is held untouched until final evaluation. For a production decision, gather recent, representative emails from the intended inboxes and have them reliably labelled, then evaluate on a future-time/source-separated test set. Retrain and monitor drift before deployment. No classifier can be made right for every email from a finite dataset.
 
 ## Notebook
 

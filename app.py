@@ -54,7 +54,7 @@ def load_artifact():
     for path in (PRETRAINED_MODEL_FILE, MODEL_FILE):
         if path.exists():
             artifact = joblib.load(path)
-            if artifact.get("dataset_version") == "kaggle-ceas08-v1":
+            if artifact.get("dataset_version") == "kaggle-ceas08-v2":
                 return artifact
     return train()
 
@@ -100,47 +100,50 @@ if submitted or spam_example or good_example:
             st.warning("The model does not recognize words in this message. Paste the complete subject and message to try again.")
         else:
             margin = float(model.decision_function([email_text])[0])
-            suspicious_score = 100 / (1 + math.exp(-max(-50, min(50, margin))))
-            if margin >= 0:
+            threshold = float(artifact.get("decision_threshold", 0.0))
+            suspicious_score = 100 / (1 + math.exp(-max(-50, min(50, margin - threshold))))
+            if margin >= threshold:
                 st.error("🚨 **Likely suspicious email**")
                 st.write("**What to do:** Do not open links or attachments. Verify the sender through an official website or known phone number.")
             else:
                 st.success("✅ **Likely legitimate email**")
                 st.write("**What to do:** Check the sender and links before taking action. This result is not a safety guarantee.")
-            st.metric("Suspicious score for this email", f"{suspicious_score:.2f}%")
+            st.metric("Suspicious model signal", f"{suspicious_score:.2f}%")
             st.progress(suspicious_score / 100)
-            st.caption("The verdict and score come from the same Linear SVM. The score is a scaled model signal, not a verified probability or safety guarantee.")
+            st.caption("This is a scaled decision score, not a calibrated probability. Verify the sender and links independently; the model can make mistakes.")
 
-            st.subheader("How all 14 models classified this email")
-            st.caption("Prediction is for the email above. Test accuracy is each model's score on the held-out 25% of labelled emails; it does not change for each email or measure confidence in this prediction.")
+            st.subheader(f"How all {len(artifact['models'])} compared models classified this email")
+            st.caption("Prediction is for the email above. Validation accuracy is each model's score on the same development validation split; it does not change for each email or measure confidence in this prediction.")
             comparison = pd.DataFrame([
                 {
                     "Algorithm": name,
                     "Prediction for this email": "Suspicious" if int(candidate.predict([email_text])[0]) == 1 else "Legitimate",
-                    "Test accuracy": f"{artifact['accuracies'][name]:.2f}%",
+                    "Validation accuracy": f"{artifact['accuracies'][name]:.2f}%",
                     "Used for main result": "Yes" if name == artifact["model_name"] else "",
                 }
                 for name, candidate in artifact["models"].items()
             ])
             st.dataframe(comparison, hide_index=True, width="stretch")
 
-with st.expander("About the dataset and 14 model test results"):
+with st.expander(f"About the dataset and {len(artifact['models'])} model comparison"):
     st.write(f"**Dataset:** balanced Kaggle CEAS_08 sample with {artifact['training_rows']:,} labelled emails.")
-    st.write(f"**Highest test accuracy:** {artifact['model_name']} - {artifact['accuracies'][artifact['model_name']]:.2f}% on this dataset.")
-    st.caption("These scores were measured once on the held-out test dataset. They are not the accuracy or confidence of the email you paste.")
+    st.write(f"**Top validation model:** {artifact['model_name']} - {artifact['accuracies'][artifact['model_name']]:.2f}% validation accuracy.")
+    report = artifact["report"]
+    st.write(f"**Untouched holdout ({artifact['evaluation_rows']:,} emails):** {report['accuracy'] * 100:.2f}% accuracy; suspicious-email precision {report['1']['precision'] * 100:.2f}%, recall {report['1']['recall'] * 100:.2f}%, F1 {report['1']['f1-score'] * 100:.2f}%.")
+    st.caption("Holdout metrics are aggregate results on this Kaggle sample. They are not confidence for an individual email and may not predict performance on a different inbox.")
     accuracy_frame = pd.DataFrame(
-        {"Algorithm": list(artifact["accuracies"].keys()), "Accuracy (%)": list(artifact["accuracies"].values())}
-    ).sort_values("Accuracy (%)", ascending=False).set_index("Algorithm")
+        {"Algorithm": list(artifact["accuracies"].keys()), "Validation accuracy (%)": list(artifact["accuracies"].values())}
+    ).sort_values("Validation accuracy (%)", ascending=False).set_index("Algorithm")
     st.bar_chart(accuracy_frame, horizontal=True, color="#3978c5", height=480)
     st.dataframe(accuracy_frame.style.format("{:.2f}%"), width="stretch")
-    st.caption(f"{len(artifact['accuracies'])} supervised algorithms evaluated on the same held-out 25% test split.")
+    st.caption(f"{len(artifact['accuracies'])} supervised algorithms compared on the same validation split; final metrics come from the separate untouched holdout.")
 
 with st.expander("How this system works"):
     st.markdown("""
 1. The labelled Kaggle CEAS_08 email dataset is split into training and test portions.
 2. Email text is converted into TF-IDF features.
-3. Fourteen commonly used supervised text classifiers are trained and compared on the same split.
-4. The app uses the highest-scoring Linear SVM for both the verdict and a scaled email-specific score.
+3. Four supervised text classifiers are compared on one validation split.
+4. A separate validation set selects the model and suspicious-email threshold; a held-out test set reports final precision, recall, F1 and accuracy.
 
-Accuracy on this dataset does not guarantee performance on new emails.
+Dataset performance does not guarantee performance on new emails. Use a representative, independently labelled test set before production deployment.
 """)
