@@ -12,11 +12,20 @@ import hashlib
 import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier
-from sklearn.linear_model import LogisticRegression
+from sklearn.linear_model import (
+    LogisticRegression,
+    PassiveAggressiveClassifier,
+    Perceptron,
+    RidgeClassifier,
+    SGDClassifier,
+)
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.svm import LinearSVC
+from sklearn.naive_bayes import BernoulliNB, ComplementNB, MultinomialNB
+from sklearn.svm import LinearSVC, SVC
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.neighbors import KNeighborsClassifier
 
 ROOT = Path(__file__).resolve().parent
 DATA_FILE = ROOT / "data" / "kaggle_emails.csv"
@@ -96,9 +105,19 @@ def build_candidates() -> dict:
     """Common supervised classifiers that can train on sparse TF-IDF text."""
     return {
         "Logistic Regression": LogisticRegression(max_iter=2000, class_weight="balanced"),
+        "Multinomial Naive Bayes": MultinomialNB(),
+        "Complement Naive Bayes": ComplementNB(),
+        "Bernoulli Naive Bayes": BernoulliNB(),
         "Linear SVM": LinearSVC(class_weight="balanced", random_state=42),
+        "RBF SVM": SVC(kernel="rbf", class_weight="balanced"),
+        "SGD Classifier": SGDClassifier(loss="hinge", max_iter=2000, tol=1e-3, class_weight="balanced", random_state=42),
+        "Passive Aggressive": PassiveAggressiveClassifier(max_iter=2000, class_weight="balanced", random_state=42),
+        "Perceptron": Perceptron(max_iter=2000, class_weight="balanced", random_state=42),
+        "Ridge Classifier": RidgeClassifier(class_weight="balanced"),
+        "Decision Tree": DecisionTreeClassifier(class_weight="balanced", random_state=42),
         "Random Forest": RandomForestClassifier(n_estimators=150, class_weight="balanced", random_state=42, n_jobs=-1),
         "Extra Trees": ExtraTreesClassifier(n_estimators=150, class_weight="balanced", random_state=42, n_jobs=-1),
+        "K-Nearest Neighbors": KNeighborsClassifier(n_neighbors=3, metric="cosine", algorithm="brute", n_jobs=-1),
     }
 
 
@@ -130,19 +149,48 @@ def train() -> dict:
     best_model.fit(X_dev, y_dev)
     # Preserve comparison pipelines fitted on the development data so the app can display their results.
     trained = validation_models
+    validation_votes = [model.predict(X_val) for model in trained.values()]
+    validation_vote_counts = [sum(votes) for votes in zip(*validation_votes)]
+    # Choose the lowest vote cutoff meeting validation precision/recall goals;
+    # if the data cannot support both, use ordinary majority voting.
+    eligible_cutoffs = []
+    for cutoff in range(1, len(trained) + 1):
+        val_predictions = [int(votes >= cutoff) for votes in validation_vote_counts]
+        val_report = classification_report(y_val, val_predictions, output_dict=True, zero_division=0)
+        suspicious_metrics = val_report["1"]
+        if suspicious_metrics["precision"] >= 0.90 and suspicious_metrics["recall"] >= 0.90:
+            eligible_cutoffs.append((suspicious_metrics["f1-score"], val_report["accuracy"], cutoff))
+    if eligible_cutoffs:
+        # Prefer the cutoff with the best suspicious-email F1, then overall
+        # validation accuracy; this avoids defaulting to an over-sensitive cutoff.
+        vote_threshold = max(eligible_cutoffs)[2]
+    else:
+        vote_threshold = (len(trained) + 1) // 2
+
+    # Refit each compared classifier on all development rows before packaging.
+    trained = {}
+    for name, classifier in candidates.items():
+        pipeline = Pipeline([
+            ("tfidf", TfidfVectorizer(stop_words="english", ngram_range=(1, 2), sublinear_tf=True, min_df=2, max_df=0.99)),
+            ("classifier", classifier),
+        ])
+        pipeline.fit(X_dev, y_dev)
+        trained[name] = pipeline
+
     test_votes = [model.predict(X_test) for model in trained.values()]
-    test_predictions = [int(sum(votes) * 2 >= len(test_votes)) for votes in zip(*test_votes)]
+    test_vote_counts = [sum(votes) for votes in zip(*test_votes)]
+    test_predictions = [int(votes >= vote_threshold) for votes in test_vote_counts]
     ensemble_report = classification_report(y_test, test_predictions, output_dict=True, zero_division=0)
     best_model_report = classification_report(y_test, best_model.predict(X_test), output_dict=True, zero_division=0)
     MODEL_FILE.parent.mkdir(exist_ok=True)
     dataset_hash = hashlib.sha256(pd.util.hash_pandas_object(df, index=False).values.tobytes()).hexdigest()
-    artifact = {"dataset_version": "kaggle-ceas08-v2", "model": best_model, "model_name": best_name, "accuracies": scores,
+    artifact = {"dataset_version": "kaggle-ceas08-v4", "model": best_model, "model_name": best_name, "accuracies": scores,
                 "models": trained,
                 "source": source, "training_rows": len(df),
                 "report": ensemble_report, "best_model_report": best_model_report,
                 "confusion_matrix": confusion_matrix(y_test, test_predictions).tolist(),
-                "evaluation_rows": len(y_test),
-                "evaluation_protocol": "stratified train/validation/test; final metrics evaluate majority vote with ties flagged suspicious",
+                "evaluation_rows": len(y_test), "vote_threshold": vote_threshold,
+                "evaluation_protocol": "stratified train/validation/test; vote threshold selected on validation split for at least 90% suspicious precision and recall where feasible",
                 "dataset_sha256": dataset_hash}
     joblib.dump(artifact, MODEL_FILE)
     return artifact

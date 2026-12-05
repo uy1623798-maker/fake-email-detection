@@ -2,15 +2,17 @@
 
 A Streamlit application that classifies email text as likely legitimate or suspicious using supervised machine learning.
 
-The app uses a Linear SVM text classifier. Its score is a scaled decision signal, not a calibrated probability. Paste a complete subject and body; the model does not inspect sender authentication, URLs, attachments, or mail headers. Never treat its verdict as proof that an email is safe.
+The app compares 14 supervised text classifiers and combines their predictions using a suspicious-vote cutoff selected on validation data. A tied vote is sent for manual review. Paste a complete subject and body; the models do not inspect sender authentication, URLs, attachments, or mail headers. Never treat a verdict as proof that an email is safe.
 
 ## Models
 
 - Logistic Regression
-- Linear SVM
-- Random Forest and Extra Trees
+- Multinomial, Complement, and Bernoulli Naive Bayes
+- Linear SVM and RBF SVM
+- SGD, Passive Aggressive, Perceptron, and Ridge classifiers
+- Decision Tree, Random Forest, Extra Trees, and K-Nearest Neighbors
 
-Training compares four models on a development validation split, then evaluates their majority vote once on a separate stratified 20% holdout. In the latest run, the vote reached 98.60% accuracy, 97.64% suspicious-email precision and 99.60% recall on 999 test messages (12 legitimate emails flagged and 2 suspicious emails missed). In the app, a tied vote is sent for manual review. This is a corpus-specific benchmark, not a production guarantee. The artifact stores the model, data hash and holdout report in `models/fake_email_detector.joblib`.
+Training compares these 14 classifiers on the same development validation split and displays every accuracy. It selects the lowest vote cutoff meeting at least 90% suspicious precision and recall on validation data when possible, then evaluates once on a separate stratified 20% holdout; ties are counted as suspicious for holdout metrics and sent for manual review in the app. Results are corpus-specific benchmarks, not production guarantees. The artifact stores the models, validation scores, cutoff, data hash and holdout report in `models/fake_email_detector.joblib`.
 
 ## Run it
 

@@ -53,7 +53,7 @@ def load_artifact():
     for path in (PRETRAINED_MODEL_FILE, MODEL_FILE):
         if path.exists():
             artifact = joblib.load(path)
-            if artifact.get("dataset_version") == "kaggle-ceas08-v2":
+            if artifact.get("dataset_version") == "kaggle-ceas08-v4":
                 return artifact
     return train()
 
@@ -104,8 +104,9 @@ if submitted or spam_example or good_example:
             }
             votes = sum(predictions.values())
             vote_count = len(predictions)
-            is_suspicious = votes * 2 > vote_count
             is_tied = votes * 2 == vote_count
+            vote_threshold = int(artifact.get("vote_threshold", (vote_count + 1) // 2))
+            is_suspicious = not is_tied and votes >= vote_threshold
             suspicious_score = 100 * votes / vote_count
             if is_suspicious:
                 st.error("🚨 **Likely suspicious email**")
@@ -129,7 +130,7 @@ if submitted or spam_example or good_example:
                     "Algorithm": name,
                     "Prediction for this email": "Suspicious" if predictions[name] == 1 else "Legitimate",
                     "Validation accuracy": f"{artifact['accuracies'][name]:.2f}%",
-                    "Used for main result": "Yes" if name == artifact["model_name"] else "",
+                    "Included in verdict vote": "Yes",
                 }
                 for name, candidate in artifact["models"].items()
             ])
@@ -137,10 +138,10 @@ if submitted or spam_example or good_example:
 
 with st.expander(f"About the dataset and {len(artifact['models'])} model comparison"):
     st.write(f"**Dataset:** balanced Kaggle CEAS_08 sample with {artifact['training_rows']:,} labelled emails.")
-    st.write(f"**Top validation model:** {artifact['model_name']} - {artifact['accuracies'][artifact['model_name']]:.2f}% validation accuracy. The app verdict uses the majority vote of all {len(artifact['models'])} models.")
+    st.write(f"**Top validation model:** {artifact['model_name']} - {artifact['accuracies'][artifact['model_name']]:.2f}% validation accuracy. The app flags an email at {artifact.get('vote_threshold', (len(artifact['models']) + 1) // 2)} or more suspicious votes out of {len(artifact['models'])}; ties go to manual review.")
     report = artifact["report"]
     st.write(f"**Untouched holdout ({artifact['evaluation_rows']:,} emails):** {report['accuracy'] * 100:.2f}% accuracy; suspicious-email precision {report['1']['precision'] * 100:.2f}%, recall {report['1']['recall'] * 100:.2f}%, F1 {report['1']['f1-score'] * 100:.2f}%.")
-    st.caption("Holdout metrics are aggregate results on this Kaggle sample. For metrics, tied votes are counted as suspicious; in the app, a tie is shown for manual review. These figures are not confidence for an individual email and may not predict performance on a different inbox.")
+    st.caption("The vote threshold is selected from validation data to meet at least 90% suspicious precision and recall where feasible. Holdout metrics are aggregate results on this Kaggle sample; tied votes are counted as suspicious there and sent for manual review in the app. These figures are not confidence for an individual email and may not predict performance on a different inbox.")
     accuracy_frame = pd.DataFrame(
         {"Algorithm": list(artifact["accuracies"].keys()), "Validation accuracy (%)": list(artifact["accuracies"].values())}
     ).sort_values("Validation accuracy (%)", ascending=False).set_index("Algorithm")
@@ -152,8 +153,8 @@ with st.expander("How this system works"):
     st.markdown("""
 1. The labelled Kaggle CEAS_08 email dataset is split into training and test portions.
 2. Email text is converted into TF-IDF features.
-3. Four supervised text classifiers are compared on one validation split.
-4. The app combines the four model predictions by majority vote; tied results are sent for manual review. The separate holdout evaluation counts ties as suspicious for a conservative estimate.
+3. Fourteen supervised text classifiers are compared on one validation split.
+4. A suspicious-vote cutoff is selected on validation data; ties are sent for manual review. Final metrics use a separate untouched holdout set.
 
 Dataset performance does not guarantee performance on new emails. Use a representative, independently labelled test set before production deployment.
 """)
