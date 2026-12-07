@@ -95,7 +95,7 @@ def evaluate_models_on_holdout(dataset_hash: str, model_names: tuple[str, ...]):
     return rows
 
 st.title("✉️ EmailShield")
-st.write("**Check an email in two steps:** paste its subject and message, then click **Check email**.")
+st.write("**Check an email in two steps:** paste its subject and message, then click **Check email**. After changing the text, click the button again to refresh that email's result.")
 st.caption("Want to try it first? Use either example below. No model setup is needed.")
 
 if "email_text" not in st.session_state:
@@ -153,6 +153,9 @@ if submitted or spam_example or good_example:
                 st.success("✅ **Likely legitimate email**")
                 st.write("**What to do:** Check the sender and links before taking action. This result is not a safety guarantee.")
             st.metric("Models flagging this email", f"{votes}/{vote_count}")
+            vote_cols = st.columns(2)
+            vote_cols[0].metric("Suspicious predictions for this email", votes)
+            vote_cols[1].metric("Legitimate predictions for this email", vote_count - votes)
             st.progress(suspicious_score / 100)
             st.caption("This is a model vote count, not a probability. A tie is flagged for review. Verify the sender and links independently; the models can make mistakes.")
             if 0 < votes < vote_count and not is_tied:
@@ -163,7 +166,7 @@ if submitted or spam_example or good_example:
                 artifact.get("dataset_sha256", ""), tuple(artifact["models"].keys())
             ) if artifact.get("dataset_sha256") else None
             holdout_by_name = {row["Algorithm"]: row for row in holdout_rows} if holdout_rows else {}
-            st.caption("The prediction is for this email. Holdout accuracy and F1 are aggregate measurements on a separate, untouched test set; they are not confidence scores for this email.")
+            st.caption("These predictions update for the last email submitted with **Check email**. Holdout accuracy and F1 are fixed aggregate measurements on a separate, labeled test set; they are not confidence scores for this email.")
             comparison = pd.DataFrame([
                 {
                     "Algorithm": name,
@@ -177,7 +180,8 @@ if submitted or spam_example or good_example:
             ])
             st.dataframe(comparison, hide_index=True, width="stretch")
             if holdout_by_name:
-                with st.expander("Confusion matrix for each model (untouched holdout)"):
+                with st.expander("Fixed holdout confusion matrix for each model"):
+                    st.info("These matrices evaluate each model on the same held-out emails with known labels, so they intentionally stay the same when you change the email above. For a new unlabeled email, see the changing model predictions and vote counts; its confusion matrix cannot be calculated until its true label is known.")
                     st.caption("Rows are actual labels and columns are predicted labels. Label 0 = legitimate; label 1 = suspicious. A false negative means a suspicious email was labeled legitimate.")
                     for name, row in holdout_by_name.items():
                         st.markdown(f"**{name}** — accuracy {row['Holdout accuracy (%)']:.2f}%, suspicious F1 {row['Suspicious F1 (%)']:.2f}%")
