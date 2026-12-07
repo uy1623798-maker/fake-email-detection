@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import joblib
 import pandas as pd
 import streamlit as st
+from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_score, recall_score
+from sklearn.model_selection import train_test_split
 
 import train_model
 MODEL_FILE, train = train_model.MODEL_FILE, train_model.train
@@ -58,6 +61,38 @@ def load_artifact():
     return train()
 
 artifact = load_artifact()
+
+@st.cache_resource
+def evaluate_models_on_holdout(dataset_hash: str, model_names: tuple[str, ...]):
+    """Recreate the untouched test split and measure each packaged model on it."""
+    frame, _ = train_model.load_data()
+    current_hash = hashlib.sha256(
+        pd.util.hash_pandas_object(frame, index=False).values.tobytes()
+    ).hexdigest()
+    if current_hash != dataset_hash:
+        return None
+    _, X_test, _, y_test = train_test_split(
+        frame["text"], frame["label"], test_size=0.20,
+        random_state=2026, stratify=frame["label"],
+    )
+    models = artifact.get("models", {})
+    if any(name not in models for name in model_names):
+        return None
+    rows = []
+    for name in model_names:
+        predicted = models[name].predict(X_test)
+        matrix = confusion_matrix(y_test, predicted, labels=[0, 1])
+        tn, fp, fn, tp = matrix.ravel()
+        rows.append({
+            "Algorithm": name,
+            "Holdout accuracy (%)": accuracy_score(y_test, predicted) * 100,
+            "Suspicious precision (%)": precision_score(y_test, predicted, pos_label=1, zero_division=0) * 100,
+            "Suspicious recall (%)": recall_score(y_test, predicted, pos_label=1, zero_division=0) * 100,
+            "Suspicious F1 (%)": f1_score(y_test, predicted, pos_label=1, zero_division=0) * 100,
+            "TN": tn, "FP": fp, "FN": fn, "TP": tp,
+            "Confusion Matrix": matrix.tolist(),
+        })
+    return rows
 
 st.title("✉️ EmailShield")
 st.write("**Check an email in two steps:** paste its subject and message, then click **Check email**.")
@@ -124,23 +159,47 @@ if submitted or spam_example or good_example:
                 st.warning("The models disagree. Treat this email cautiously and verify it through a trusted channel.")
 
             st.subheader(f"How all {len(artifact['models'])} compared models classified this email")
-            st.caption("Prediction is for the email above. Validation accuracy is each model's score on the same development validation split; it does not change for each email or measure confidence in this prediction.")
+            holdout_rows = evaluate_models_on_holdout(
+                artifact.get("dataset_sha256", ""), tuple(artifact["models"].keys())
+            ) if artifact.get("dataset_sha256") else None
+            holdout_by_name = {row["Algorithm"]: row for row in holdout_rows} if holdout_rows else {}
+            st.caption("The prediction is for this email. Holdout accuracy and F1 are aggregate measurements on a separate, untouched test set; they are not confidence scores for this email.")
             comparison = pd.DataFrame([
                 {
                     "Algorithm": name,
                     "Prediction for this email": "Suspicious" if predictions[name] == 1 else "Legitimate",
-                    "Validation accuracy": f"{artifact['accuracies'][name]:.2f}%",
+                    "Holdout accuracy": f"{holdout_by_name[name]['Holdout accuracy (%)']:.2f}%" if name in holdout_by_name else f"{artifact['accuracies'][name]:.2f}% validation",
+                    "Suspicious F1": f"{holdout_by_name[name]['Suspicious F1 (%)']:.2f}%" if name in holdout_by_name else "Not available",
+                    "TN / FP / FN / TP": "{TN} / {FP} / {FN} / {TP}".format(**holdout_by_name[name]) if name in holdout_by_name else "Not available",
                     "Included in verdict vote": "Yes",
                 }
                 for name, candidate in artifact["models"].items()
             ])
             st.dataframe(comparison, hide_index=True, width="stretch")
+            if holdout_by_name:
+                with st.expander("Confusion matrix for each model (untouched holdout)"):
+                    st.caption("Rows are actual labels and columns are predicted labels. Label 0 = legitimate; label 1 = suspicious. A false negative means a suspicious email was labeled legitimate.")
+                    for name, row in holdout_by_name.items():
+                        st.markdown(f"**{name}** — accuracy {row['Holdout accuracy (%)']:.2f}%, suspicious F1 {row['Suspicious F1 (%)']:.2f}%")
+                        st.dataframe(pd.DataFrame(
+                            row["Confusion Matrix"],
+                            index=["Actual legitimate (0)", "Actual suspicious (1)"],
+                            columns=["Predicted legitimate (0)", "Predicted suspicious (1)"],
+                        ), width="stretch")
+            else:
+                st.info("Per-model holdout scores are unavailable because this model artifact does not match the current labeled dataset. The validation accuracy above is shown without implying it is a per-email confidence score.")
 
 with st.expander(f"About the dataset and {len(artifact['models'])} model comparison"):
     st.write(f"**Dataset:** balanced Kaggle CEAS_08 sample with {artifact['training_rows']:,} labelled emails.")
     st.write(f"**Top validation model:** {artifact['model_name']} - {artifact['accuracies'][artifact['model_name']]:.2f}% validation accuracy. The app flags an email at {artifact.get('vote_threshold', (len(artifact['models']) + 1) // 2)} or more suspicious votes out of {len(artifact['models'])}; ties go to manual review.")
     report = artifact["report"]
     st.write(f"**Untouched holdout ({artifact['evaluation_rows']:,} emails):** {report['accuracy'] * 100:.2f}% accuracy; suspicious-email precision {report['1']['precision'] * 100:.2f}%, recall {report['1']['recall'] * 100:.2f}%, F1 {report['1']['f1-score'] * 100:.2f}%.")
+    st.markdown("**Ensemble confusion matrix** — rows are actual labels, columns are predicted labels; label 0 = legitimate, label 1 = suspicious.")
+    st.dataframe(pd.DataFrame(
+        artifact["confusion_matrix"],
+        index=["Actual legitimate (0)", "Actual suspicious (1)"],
+        columns=["Predicted legitimate (0)", "Predicted suspicious (1)"],
+    ), width="stretch")
     st.caption("The vote threshold is selected from validation data to meet at least 90% suspicious precision and recall where feasible. Holdout metrics are aggregate results on this Kaggle sample; tied votes are counted as suspicious there and sent for manual review in the app. These figures are not confidence for an individual email and may not predict performance on a different inbox.")
     accuracy_frame = pd.DataFrame(
         {"Algorithm": list(artifact["accuracies"].keys()), "Validation accuracy (%)": list(artifact["accuracies"].values())}
